@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>БЕЗУМНЫЕ КРУГИ</title>
+    <style>
+        body { margin: 0; background: #000; color: white; font-family: 'Segoe UI', sans-serif; overflow: hidden; touch-action: none; }
+        canvas { display: block; }
+        .ui { position: absolute; top: 20px; left: 20px; pointer-events: none; z-index: 5; }
+        .score-box { font-size: 24px; font-weight: bold; text-shadow: 0 0 10px #0f0; }
+        .high-score-box { font-size: 18px; color: #ffd700; }
+        
+        #startMenu {
+            position: absolute; inset: 0; background: rgba(0, 0, 0, 0.9);
+            display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 10;
+        }
+        
+        .btn {
+            background: #444; color: white; border: none; padding: 12px; margin: 5px;
+            font-size: 18px; font-weight: bold; border-radius: 8px; cursor: pointer;
+            transition: 0.2s; width: 220px; text-transform: uppercase;
+        }
+        .btn.easy { border-left: 10px solid #2ECC40; }
+        .btn.medium { border-left: 10px solid #FF851B; }
+        .btn.hard { border-left: 10px solid #FF4136; }
+        /* Стиль для БЕЗУМНОГО режима */
+        .btn.insane { 
+            background: #ff0000; color: #000; border: 2px solid #fff;
+            animation: panic 0.1s infinite; box-shadow: 0 0 20px #ff0000;
+        }
+
+        @keyframes panic {
+            0% { transform: translate(1px, 1px); }
+            50% { transform: translate(-1px, -1px); }
+            100% { transform: translate(1px, -1px); }
+        }
+
+        .insane-bg { animation: bg-panic 0.5s infinite; position: absolute; inset: 0; pointer-events: none; border: 0px solid red; z-index: 1; }
+        @keyframes bg-panic {
+            0%, 100% { border-width: 0px; opacity: 0; }
+            50% { border-width: 15px; opacity: 0.3; }
+        }
+
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <div id="insaneLayer" class="insane-bg hidden"></div>
+
+    <div class="ui">
+        <div class="score-box">Счет: <span id="score">0</span></div>
+        <div class="high-score-box">Рекорд: <span id="highScore">0</span> <span id="diffLabel"></span></div>
+    </div>
+
+    <div id="startMenu">
+        <h1 id="menuTitle">ВЫБЕРИ СЛОЖНОСТЬ</h1>
+        <button class="btn easy" onclick="startGame('easy')">Легкий</button>
+        <button class="btn medium" onclick="startGame('medium')">Средний</button>
+        <button class="btn hard" onclick="startGame('hard')">Сложный</button>
+        <button class="btn insane" onclick="startGame('insane')">БЕЗУМНЫЙ</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const scoreElement = document.getElementById("score");
+    const highScoreElement = document.getElementById("highScore");
+    const diffLabelElement = document.getElementById("diffLabel");
+    const startMenu = document.getElementById("startMenu");
+    const insaneLayer = document.getElementById("insaneLayer");
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const difficultySettings = {
+        easy: { speed: 2, spawnRate: 5, label: "(Легко)" },
+        medium: { speed: 4, spawnRate: 3, label: "(Норм)" },
+        hard: { speed: 7, spawnRate: 2, label: "(Жесть)" },
+        insane: { speed: 15, spawnRate: 1, label: "(БЕЗУМИЕ)" } // Скорость x2 от жести, спавн каждый раз
+    };
+
+    let score = 0;
+    let gameActive = false;
+    let currentDiff = 'medium';
+    let bestScores = JSON.parse(localStorage.getItem('circleGameScores')) || { easy: 0, medium: 0, hard: 0, insane: 0 };
+
+    let player = { x: 0, y: 0, vx: 0, vy: 0, radius: 18, accel: 0.9, friction: 0.94 };
+    let food = { x: 0, y: 0, radius: 12 };
+    let enemies = [];
+    let shake = 0;
+
+    function startGame(level) {
+        currentDiff = level;
+        score = 0;
+        scoreElement.innerText = score;
+        highScoreElement.innerText = bestScores[currentDiff];
+        diffLabelElement.innerText = difficultySettings[currentDiff].label;
+
+        player.x = canvas.width / 2;
+        player.y = canvas.height / 2;
+        player.vx = 0; player.vy = 0;
+        
+        enemies = [];
+        spawnFood();
+
+        startMenu.classList.add("hidden");
+        if(level === 'insane') insaneLayer.classList.remove("hidden");
+        else insaneLayer.classList.add("hidden");
+        
+        gameActive = true;
+    }
+
+    function spawnFood() {
+        food.x = 30 + Math.random() * (canvas.width - 60);
+        food.y = 30 + Math.random() * (canvas.height - 60);
+    }
+
+    function spawnEnemy() {
+        let s = difficultySettings[currentDiff].speed;
+        enemies.push({
+            x: Math.random() > 0.5 ? 0 : canvas.width,
+            y: Math.random() * canvas.height,
+            vx: (Math.random() - 0.5) * s,
+            vy: (Math.random() - 0.5) * s,
+            radius: 12 + Math.random() * 15
+        });
+        if (currentDiff === 'insane') shake = 10; // Тряска экрана при спавне в безумном режиме
+    }
+
+    let keys = {};
+    window.addEventListener("keydown", e => keys[e.code] = true);
+    window.addEventListener("keyup", e => keys[e.code] = false);
+    
+    let target = { x: 0, y: 0, active: false };
+    const handleInput = e => {
+        target.active = true;
+        target.x = e.clientX || (e.touches && e.touches[0].clientX);
+        target.y = e.clientY || (e.touches && e.touches[0].clientY);
+    };
+    window.addEventListener("mousemove", handleInput);
+    window.addEventListener("touchstart", handleInput);
+    window.addEventListener("touchmove", handleInput);
+
+    function update() {
+        if (!gameActive) return;
+
+        if (keys["ArrowUp"]) player.vy -= player.accel;
+        if (keys["ArrowDown"]) player.vy += player.accel;
+        if (keys["ArrowLeft"]) player.vx -= player.accel;
+        if (keys["ArrowRight"]) player.vx += player.accel;
+
+        if (target.active) {
+            player.vx += (target.x - player.x) * 0.025;
+            player.vy += (target.y - player.y) * 0.025;
+        }
+
+        player.vx *= player.friction;
+        player.vy *= player.friction;
+        player.x += player.vx;
+        player.y += player.vy;
+
+        // Отскок от стен
+        if (player.x < player.radius || player.x > canvas.width - player.radius) player.vx *= -1;
+        if (player.y < player.radius || player.y > canvas.height - player.radius) player.vy *= -1;
+
+        // Поедание
+        if (Math.hypot(player.x - food.x, player.y - food.y) < player.radius + food.radius) {
+            score++;
+            scoreElement.innerText = score;
+            spawnFood();
+            if (score % difficultySettings[currentDiff].spawnRate === 0) spawnEnemy();
+        }
+
+        // Враги
+        enemies.forEach(en => {
+            en.x += en.vx;
+            en.y += en.vy;
+            if (en.x < 0 || en.x > canvas.width) en.vx *= -1;
+            if (en.y < 0 || en.y > canvas.height) en.vy *= -1;
+
+            if (Math.hypot(player.x - en.x, player.y - en.y) < player.radius + en.radius) {
+                gameOver();
+            }
+        });
+
+        if (shake > 0) shake *= 0.9; 
+    }
+
+    function gameOver() {
+        gameActive = false;
+        if (score > bestScores[currentDiff]) {
+            bestScores[currentDiff] = score;
+            localStorage.setItem('circleGameScores', JSON.stringify(bestScores));
+            alert("НОВЫЙ РЕКОРД: " + score);
+        } else {
+            alert("КОНЕЦ ИГРЫ\nСчет: " + score);
+        }
+        startMenu.classList.remove("hidden");
+        insaneLayer.classList.add("hidden");
+        target.active = false;
+    }
+
+    function draw() {
+        ctx.save();
+        if (shake > 1) ctx.translate(Math.random()*shake, Math.random()*shake);
+        
+        ctx.fillStyle = "rgba(26, 26, 26, 0.3)"; // Эффект шлейфа
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Еда
+        ctx.shadowBlur = 15;
+        ctx.shadowColor = "#0f0";
+        ctx.fillStyle = "#0f0";
+        ctx.beginPath();
+        ctx.arc(food.x, food.y, food.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Враги
+        ctx.shadowColor = "#f00";
+        ctx.fillStyle = currentDiff === 'insane' ? `hsl(${Date.now()%360}, 100%, 50%)` : "#ff4136";
+        enemies.forEach(en => {
+            ctx.beginPath();
+            ctx.arc(en.x, en.y, en.radius, 0, Math.PI * 2);
+            ctx.fill();
+        });
+
+        // Игрок
+        ctx.shadowColor = "#0095DD";
+        ctx.fillStyle = "#0095DD";
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+        ctx.fill();
+        
+        ctx.restore();
+    }
+
+    function loop() {
+        update();
+        draw();
+        requestAnimationFrame(loop);
+    }
+    loop();
+</script>
+</body>
+</html>
